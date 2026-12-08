@@ -59,7 +59,7 @@ export function activate(ctx:vs.ExtensionContext) {
     function showChapter(index:number,block=0) {
       if (!book || !Number.isInteger(index) || !book.chapters[index]) return;
       chapter=index;
-      return web.postMessage({kind:'read',id:current,index,count:book.chapters.length,...book.chapters[index],bookTitle:book.title,block});
+      return web.postMessage({kind:'read',id:current,index,count:book.chapters.length,...book.chapters[index],bookTitle:book.title,block,mixPercent:state.get<number>('mixPercent')});
     }
     async function open(id:string) {
       if (!library().some(b=>b.id===id)) return;
@@ -159,6 +159,9 @@ export function activate(ctx:vs.ExtensionContext) {
     }
     async function handle(m:any) {
       switch(m.action) {
+        case 'setMixPercent':
+          if(Number.isInteger(m.value) && m.value>=0 && m.value<=90 && m.value%10===0) await state.update('mixPercent',m.value);
+          break;
         case 'ready': {const id=state.get<string>('last'); if (id && library().some(b=>b.id===id)) await open(id); else await shelf(); break;}
         case 'shelf': await shelf(); break;
         case 'import': {const id=await importBook(); if (id) await open(id); break;}

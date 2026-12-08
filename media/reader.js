@@ -54,7 +54,7 @@ function showShelf(m) {
 }
 function appendInline(node, text) {
   // Keep the original punctuation and spacing when highlighting a term.
-  const term = /《[^《》\n]{1,20}》|`[^`\n]{1,40}`|\b[A-Za-z_]\w*(?:\(\)|[./_]\w+)+/g;
+  const term = /《[^《》\n]{1,20}》|`[^`\n]{1,40}`|[A-Za-z_]\w*(?:(?:::|[./'-])\w+)*(?:\(\))?/g;
   let end = 0;
   for (const match of text.matchAll(term)) {
     node.append(text.slice(end, match.index), el('code', match[0]));
@@ -63,20 +63,43 @@ function appendInline(node, text) {
   node.append(text.slice(end));
 }
 
-function renderBlocks(content, texts, mixed, chapterIndex) {
+const imageData = /^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/=]+$/;
+
+function mixedParagraphs(texts, percent) {
+  const selected = new Set();
+  if (!percent) return selected;
+  const eligible = [];
+  texts.forEach((text, i) => {
+    if (text.trim() && !imageData.test(text)) eligible.push(i);
+  });
+  const count = Math.round(eligible.length * percent / 100);
+  // Bisect successive intervals so raising the percentage keeps earlier selections.
+  const ranges = [[0, eligible.length]];
+  for (let i = 0; selected.size < count; i++) {
+    const [start, end] = ranges[i];
+    const mid = Math.floor((start + end) / 2);
+    selected.add(eligible[mid]);
+    if (start < mid) ranges.push([start, mid]);
+    if (mid + 1 < end) ranges.push([mid + 1, end]);
+  }
+  return selected;
+}
+
+function renderBlocks(content, texts, percent, chapterIndex) {
   const anchors = [];
+  const selected = mixedParagraphs(texts, percent);
   let tableBody;
   texts.forEach((text, index) => {
-    const rich = prefs.layout !== 'light';
+    const mixed = selected.has(index);
     const dialogue = /^[“「『"]|[说问答道]：[“「]/.test(text);
     const listItem = /^(?:[-•]|[一二三四五六七八九十\d]+[、.)）])/.test(text);
     const config = /^\s*(?:[{}[\]]\s*$|[\w.-]+\s*=|["'][^"']+["']\s*:|\$\s)/.test(text);
     let block;
-    if (/^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(text)) {
+    if (imageData.test(text)) {
       block = el('img');
       block.alt = '书中插图';
       block.src = text;
-    } else if (mixed && rich && /\S\s*[|｜]\s*\S/.test(text)) {
+    } else if (mixed && /\S\s*[|｜]\s*\S/.test(text)) {
       if (!tableBody) {
         const table = el('table', '', 'excerpt');
         const head = table.createTHead().insertRow();
@@ -93,10 +116,12 @@ function renderBlocks(content, texts, mixed, chapterIndex) {
       appendInline(row.insertCell(), text);
       anchors.push(row);
       return;
-    } else if (mixed && rich && config) {
+    } else if (mixed && config) {
       block = el('figure', '', 'output');
-      block.append(el('figcaption', '❯_  read  ·  L' + (index + 1)), el('pre', text));
-    } else if (mixed && rich && listItem) {
+      const pre = el('pre');
+      appendInline(pre, text);
+      block.append(el('figcaption', '❯_  read  ·  L' + (index + 1)), pre);
+    } else if (mixed && listItem) {
       block = el('ul', '', 'points');
       const item = el('li');
       appendInline(item, text);
@@ -107,8 +132,10 @@ function renderBlocks(content, texts, mixed, chapterIndex) {
         block.className = 'message';
         block.append(el('span', '≡  chapter/' + (chapterIndex + 1) + '  L' + (index + 1), 'reference'), ' ');
       }
-      if (mixed) appendInline(block, text);
-      else block.textContent = text;
+      if (mixed) {
+        appendInline(block, text);
+        if (!dialogue && !block.querySelector('code')) block.className = 'passage';
+      } else block.textContent = text;
     }
     tableBody = undefined;
     content.append(block);
@@ -131,17 +158,18 @@ function showReader(m) {
   size.onchange=()=>{prefs.size=Number(size.value);applyPrefs();};
   theme.onchange=()=>{prefs.theme=theme.value;applyPrefs();};
   const layout = el('select');
-  layout.setAttribute('aria-label','正文布局');
-  layout.add(new Option('丰富混排','mixed'));
-  layout.add(new Option('轻量混排','light'));
-  layout.add(new Option('普通段落','plain'));
-  layout.value = prefs.layout || 'mixed';
+  layout.setAttribute('aria-label','混排比例');
+  for (let value = 0; value <= 90; value += 10) {
+    layout.add(new Option('混排 ' + value + '%', String(value)));
+  }
+  const legacyPercent = {plain:0, light:30, mixed:60};
+  layout.value = String(m.mixPercent ?? prefs.mixPercent ?? legacyPercent[prefs.layout] ?? 60);
   const controls = el('div','','controls');
   controls.append(layout,size,theme);
   settings.append(summary,controls);
   header.append(button('书架',()=>{save();send('shelf');}),el('strong',m.bookTitle),button('目录',()=>{save();send('toc');}),settings);
   content.append(el('h1',m.title));
-  let blocks=renderBlocks(content,m.blocks,layout.value!=='plain',m.index);
+  let blocks=renderBlocks(content,m.blocks,Number(layout.value),m.index);
   const footer=el('footer'), step=delta=>{save();send('chapter',{index:m.index+delta});};
   const prev=button('上一章',()=>step(-1)), next=button('下一章',()=>step(1));
   prev.disabled=m.index===0; next.disabled=m.index===m.count-1;
@@ -169,10 +197,11 @@ function showReader(m) {
   layout.onchange=()=>{
     const index=visibleBlock();
     const atStart=content.scrollTop===0;
-    prefs.layout=layout.value;
+    prefs.mixPercent=Number(layout.value);
+    send('setMixPercent',{value:prefs.mixPercent});
     applyPrefs();
     content.replaceChildren(el('h1',m.title));
-    blocks=renderBlocks(content,m.blocks,layout.value!=='plain',m.index);
+    blocks=renderBlocks(content,m.blocks,prefs.mixPercent,m.index);
     if(!atStart) blocks[index]?.scrollIntoView({block:'start'});
   };
   save=()=>{clearTimeout(timer);remember();};

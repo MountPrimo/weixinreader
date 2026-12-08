@@ -13,7 +13,10 @@ details{position:relative}
 .controls{position:absolute;z-index:2;right:0;top:100%;padding:6px;display:grid;gap:5px;background:var(--bg);border:1px solid var(--line);border-radius:6px;min-width:9em}
 .message{background:color-mix(in srgb,var(--bg) 85%,var(--heading));color:var(--vscode-foreground,var(--heading));border:1px solid var(--line);border-radius:12px;padding:.55em .8em}
 body:not([data-theme="editor"]):not(.vscode-high-contrast):not(.vscode-high-contrast-light) .message{color:#e0ddd6}
-article code{font-family:var(--vscode-editor-font-family,monospace);font-size:.9em;background:color-mix(in srgb,var(--bg) 90%,var(--ink));padding:.05em .24em;border-radius:4px}
+article code{font-family:var(--vscode-editor-font-family,monospace);font-size:.92em;color:var(--ink);background:color-mix(in srgb,var(--bg) 65%,black);border:1px solid color-mix(in srgb,var(--line) 70%,var(--bg));padding:0 .22em;border-radius:4px;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+article .passage{border-inline-start:2px solid var(--line);padding-inline-start:.75em}
+body[data-theme="editor"].vscode-light article code{background:color-mix(in srgb,var(--bg) 91%,black)}
+body:is(.vscode-high-contrast,.vscode-high-contrast-light) article code{background:var(--bg);border-color:var(--line)}
 .excerpt{width:100%;table-layout:fixed;border:1px solid var(--line);border-spacing:0;border-radius:9px;overflow:hidden;margin:0 0 .85em;text-align:left}
 .excerpt th,.excerpt td{padding:.35em .55em;vertical-align:top;overflow-wrap:anywhere}
 .excerpt th{color:var(--heading)}.excerpt th:first-child{width:3.5em}
