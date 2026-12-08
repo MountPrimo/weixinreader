@@ -1,6 +1,6 @@
 {
   "name": "wexinreader",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "暗金色侧栏阅读器，支持 TXT、EPUB 与微信读书书架。",
   "main": "./dist/extension.js",
   "scripts": {
@@ -21,7 +21,7 @@
     "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   },
-  "displayName": "侧栏阅读",
+  "displayName": "weixinreader",
   "publisher": "local-reader",
   "engines": {
     "vscode": "^1.85.0"
@@ -36,34 +36,34 @@
           "type": "webview",
           "icon": "media/book.svg",
           "id": "inkShelf.reader",
-          "name": "阅读"
+          "name": "weixinreader"
         }
       ]
     },
     "commands": [
       {
         "command": "inkShelf.resume",
-        "title": "侧栏阅读：继续阅读"
+        "title": "weixinreader：继续阅读"
       },
       {
-        "title": "侧栏阅读：打开书架",
+        "title": "weixinreader：打开书架",
         "command": "inkShelf.open"
       },
       {
         "command": "inkShelf.move",
-        "title": "侧栏阅读：移动阅读视图到辅助侧栏…",
+        "title": "weixinreader：移动阅读视图到辅助侧栏…",
         "icon": "$(layout-sidebar-right)"
       },
       {
         "command": "inkShelf.right",
-        "title": "侧栏阅读：在右侧编辑器打开",
+        "title": "weixinreader：在右侧编辑器打开",
         "icon": "$(split-horizontal)"
       }
     ],
     "viewsContainers": {
       "activitybar": [
         {
-          "title": "阅读",
+          "title": "weixinreader",
           "icon": "media/book.svg",
           "id": "inkShelf"
         }

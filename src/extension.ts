@@ -201,7 +201,7 @@ export function activate(ctx:vs.ExtensionContext) {
     let queue=Promise.resolve();
       const nonce=randomBytes(18).toString('hex');
       web.options={enableScripts:true,localResourceRoots:[vs.Uri.joinPath(ctx.extensionUri,'media')]};
-      web.onDidReceiveMessage(m=>{queue=queue.then(()=>handle(m)).catch(e=>{vs.window.showErrorMessage('侧栏阅读 · '+e.message);});});
+      web.onDidReceiveMessage(m=>{queue=queue.then(()=>handle(m)).catch(e=>{vs.window.showErrorMessage('weixinreader · '+e.message);});});
       web.html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${web.cspSource}; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${web.asWebviewUri(asset('reader.css'))}"></head><body><main id="app"></main><script nonce="${nonce}" src="${web.asWebviewUri(asset('reader.js'))}"></script></body></html>`;
   }
   ctx.subscriptions.push(vs.window.registerWebviewViewProvider('inkShelf.reader',{
@@ -214,7 +214,7 @@ export function activate(ctx:vs.ExtensionContext) {
   ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.right',async()=>{
     if (rightPanel) {rightPanel.reveal();return;}
     await vs.commands.executeCommand('workbench.action.newGroupRight');
-    rightPanel=vs.window.createWebviewPanel('inkShelf.rightReader','阅读',vs.ViewColumn.Active,{retainContextWhenHidden:true});
+    rightPanel=vs.window.createWebviewPanel('inkShelf.rightReader','weixinreader',vs.ViewColumn.Active,{retainContextWhenHidden:true});
     rightPanel.onDidDispose(()=>{rightPanel=undefined;});
     attach(rightPanel.webview,false);
   }));
