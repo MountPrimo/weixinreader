@@ -23,14 +23,22 @@ let save = () => {};
 function showShelf(m) {
   const tools = el('header');
   tools.append(button('导入书籍', () => send('import')), button('连接微信', () => send('connect')));
+  tools.append(button('导入目录',()=>send('folder')),button('移出',()=>send('remove')));
+  tools.style.flexWrap='wrap';
   app.append(tools);
   const list = el('section');
-  for (const [heading, books, action] of [['本地书架',m.local,'open'],['微信书架',m.remote,'remote']]) {
+  const filter=el('input');
+  filter.placeholder='按书名筛选';
+  filter.setAttribute('aria-label',filter.placeholder);
+  filter.oninput=()=>{for(const row of list.querySelectorAll('.book')) row.hidden=!row.dataset.title.includes(filter.value.trim().toLowerCase());};
+  list.append(filter);
+  const recent=m.local.filter(b=>b.opened).sort((a,b)=>b.opened-a.opened).slice(0,5);
+  for (const [heading, books, action] of [...(recent.length?[['最近阅读',recent,'open']]:[]),['本地书架',m.local,'open'],['微信书架',m.remote,'remote']]) {
     list.append(el('h2',heading));
     if (action==='remote') list.append(button('刷新电子书',()=>send('sync')));
     for (const b of books) {
       const row=button(b.title,()=>send(action,{id:b.id}));
-      row.className='book';
+      row.className='book'; row.dataset.title=b.title.toLowerCase();
       if (b.author) row.append(el('small',b.author));
       list.append(row);
     }

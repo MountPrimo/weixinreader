@@ -3,7 +3,7 @@ import {randomBytes,createHash} from 'node:crypto';
 import {basename,extname} from 'node:path';
 import {Book,parseTxt,parseEpub} from './books';
 
-type Entry={id:string,title:string};
+type Entry={id:string,title:string,opened?:number};
 type Remote={bookId:string,title:string,author?:string,deepLink?:string,readerLink?:string};
 type Position={chapter:number,block:number};
 export function activate(ctx:vs.ExtensionContext) {
@@ -28,13 +28,16 @@ export function activate(ctx:vs.ExtensionContext) {
       book=loaded; current=id;
       const pos=state.get<Position>('pos.'+id,{chapter:0,block:0});
       await state.update('entrance',side?'side':'right');
+      await state.update('library',library().map(b=>b.id===id?{...b,opened:Date.now()}:b));
       await state.update('last',id);
       await showChapter(loaded.chapters[pos.chapter]?pos.chapter:0,pos.block);
     }
     async function importBook() {
       const files=await vs.window.showOpenDialog({filters:{'电子书':['txt','epub']},canSelectMany:false});
       if (!files?.length) return;
-      const uri=files[0];
+      return importFile(files[0]);
+    }
+    async function importFile(uri:vs.Uri) {
       if ((await vs.workspace.fs.stat(uri)).size>32*1024*1024) throw Error('初版支持 32 MB 以内的书籍');
       const data=Buffer.from(await vs.workspace.fs.readFile(uri));
       const id=createHash('sha256').update(data).digest('hex');
@@ -94,6 +97,28 @@ export function activate(ctx:vs.ExtensionContext) {
         case 'ready': {const id=state.get<string>('last'); if (id && library().some(b=>b.id===id)) await open(id); else await shelf(); break;}
         case 'shelf': await shelf(); break;
         case 'import': {const id=await importBook(); if (id) await open(id); break;}
+        case 'folder': {
+          const folders=await vs.window.showOpenDialog({canSelectFolders:true,canSelectFiles:false,canSelectMany:false});
+          if (!folders?.length) break;
+          const failures:string[]=[];
+          let processed=0;
+          for (const [name,type] of await vs.workspace.fs.readDirectory(folders[0])) {
+            if(type!==vs.FileType.File || !/\.(txt|epub)$/i.test(name)) continue;
+            try {await importFile(vs.Uri.joinPath(folders[0],name));processed++;}
+            catch {failures.push(name);}
+          }
+          vs.window.showInformationMessage('已处理 '+processed+' 本'+(failures.length?'；失败：'+failures.join('、'):''));
+          await shelf();break;
+        }
+        case 'remove': {
+          const selected=await vs.window.showQuickPick(library().map(b=>({label:b.title,id:b.id})),{title:'选择从书架移出的书籍'});
+          if(selected && await vs.window.showWarningMessage('从本地书架移出《'+selected.label+'》？',{modal:true},'移出')==='移出'){
+            await state.update('library',library().filter(b=>b.id!==selected.id));
+            await vs.workspace.fs.delete(file(selected.id));
+            await shelf();
+          }
+          break;
+        }
         case 'open': await open(m.id); break;
         case 'sync': case 'connect': await sync(m.action==='connect'); break;
         case 'remote': await selectRemote(m.id); break;
