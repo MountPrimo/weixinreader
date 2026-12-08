@@ -148,6 +148,14 @@ function showReader(m) {
     while(lo<hi) {const mid=Math.floor((lo+hi)/2);if(blocks[mid].getBoundingClientRect().bottom<=top) lo=mid+1;else hi=mid;}
     return lo;
   };
+  const toolsButton=button('工具',()=>{
+    const selection=window.getSelection();
+    const range=selection?.rangeCount?selection.getRangeAt(0):undefined;
+    const selectedBlock=range?blocks.findIndex(b=>b.contains(range.startContainer)):-1;
+    send('tools',{block:visibleBlock(),selectedBlock,text:selectedBlock>=0?selection.toString().trim():''});
+  });
+  toolsButton.onmousedown=e=>e.preventDefault();
+  header.append(toolsButton);
   const remember=()=>{
     const index=visibleBlock();
     if(index!==last){last=index;send('pos',{id:m.id,index:m.index,block:index});}

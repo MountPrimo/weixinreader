@@ -16,6 +16,45 @@ export function activate(ctx:vs.ExtensionContext) {
   function attach(web:vs.Webview, side:boolean) {
     let book:Book|undefined, current='', chapter=0;
     let remote:Remote[]=[];
+    let returnPoint:Position|undefined;
+    async function jump(pos:Position) {
+      await state.update('pos.'+current,pos);
+      await showChapter(pos.chapter,pos.block);
+    }
+    async function readingTools(m:{block:number,selectedBlock:number,text:string}) {
+      if(!book) return;
+      const origin={chapter,block:m.block};
+      const key='marks.'+current;
+      const marks=state.get<(Position & {label:string})[]>(key,[]);
+      const choices=['全文搜索','添加书签','书签与摘录'];
+      if(m.text && m.selectedBlock>=0) choices.unshift('保存选中摘录');
+      if(returnPoint) choices.push('返回搜索前位置');
+      const action=await vs.window.showQuickPick(choices,{title:'阅读工具'});
+      if(action==='全文搜索'){
+        const query=(await vs.window.showInputBox({prompt:'搜索整本书'}))?.trim();
+        if(!query) return;
+        const hits:(Position & {label:string,description:string})[]=[];
+        book.chapters.forEach((c,chapter)=>c.blocks.forEach((s,block)=>{
+          if(s.startsWith('data:image/')) return;
+          const i=s.toLowerCase().indexOf(query.toLowerCase());
+          if(i>=0) hits.push({chapter,block,label:s.slice(Math.max(0,i-16),i+query.length+35),description:c.title});
+        }));
+        if(!hits.length){vs.window.showInformationMessage('全书没有匹配段落');return;}
+        const hit=await vs.window.showQuickPick(hits,{title:'搜索结果 · '+hits.length+' 个段落'});
+        if(hit){returnPoint=origin;await jump(hit);}
+      } else if(action==='返回搜索前位置' && returnPoint){
+        await jump(returnPoint);returnPoint=undefined;
+      } else if(action==='书签与摘录'){
+        if(!marks.length){vs.window.showInformationMessage('还没有书签或摘录');return;}
+        const hit=await vs.window.showQuickPick(marks,{title:'书签与摘录'});
+        if(hit) await jump(hit);
+      } else if(action==='添加书签' || action==='保存选中摘录'){
+        const block=action==='添加书签'?m.block:m.selectedBlock;
+        const label=action==='添加书签'?book.chapters[chapter].title+' · 第 '+(block+1)+' 段':m.text;
+        await state.update(key,[...marks,{label,chapter,block}]);
+        vs.window.showInformationMessage('已保存');
+      }
+    }
     const shelf=()=>{current=''; book=undefined; return web.postMessage({kind:'shelf',local:library(),remote:remote.map(b=>({id:b.bookId,title:b.title,author:b.author}))});};
     function showChapter(index:number,block=0) {
       if (!book || !Number.isInteger(index) || !book.chapters[index]) return;
@@ -25,6 +64,7 @@ export function activate(ctx:vs.ExtensionContext) {
     async function open(id:string) {
       if (!library().some(b=>b.id===id)) return;
       const loaded=JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(id))).toString()) as Book;
+      if(current!==id) returnPoint=undefined;
       book=loaded; current=id;
       const pos=state.get<Position>('pos.'+id,{chapter:0,block:0});
       await state.update('entrance',side?'side':'right');
@@ -123,6 +163,7 @@ export function activate(ctx:vs.ExtensionContext) {
         case 'sync': case 'connect': await sync(m.action==='connect'); break;
         case 'remote': await selectRemote(m.id); break;
         case 'chapter': if (book && Number.isInteger(m.index) && book.chapters[m.index]) {await state.update('pos.'+current,{chapter:m.index,block:0}); await showChapter(m.index);} break;
+        case 'tools': await readingTools(m); break;
         case 'toc': if (book) {
           const picked=await vs.window.showQuickPick(book.chapters.map((c,index)=>({label:c.title,index})),{title:'目录'});
           if (picked) await handle({action:'chapter',index:picked.index});
