@@ -53,13 +53,16 @@ function renderBlocks(content, texts, mixed, chapterIndex) {
   const anchors = [];
   let tableBody;
   texts.forEach((text, index) => {
-    const slot = index % 9;
+    const rich = prefs.layout !== 'light';
+    const dialogue = /^[“「『"]|[说问答道]：[“「]/.test(text);
+    const listItem = /^(?:[-•]|[一二三四五六七八九十\d]+[、.)）])/.test(text);
+    const config = /^\s*(?:[{}[\]]\s*$|[\w.-]+\s*=|["'][^"']+["']\s*:|\$\s)/.test(text);
     let block;
     if (/^data:image\/(png|jpeg|webp|gif);base64,[a-zA-Z0-9+/=]+$/.test(text)) {
       block = el('img');
       block.alt = '书中插图';
       block.src = text;
-    } else if (mixed && slot >= 3 && slot <= 5) {
+    } else if (mixed && rich && /\S\s*[|｜]\s*\S/.test(text)) {
       if (!tableBody) {
         const table = el('table', '', 'excerpt');
         const head = table.createTHead().insertRow();
@@ -76,17 +79,17 @@ function renderBlocks(content, texts, mixed, chapterIndex) {
       appendInline(row.insertCell(), text);
       anchors.push(row);
       return;
-    } else if (mixed && slot === 2) {
+    } else if (mixed && rich && config) {
       block = el('figure', '', 'output');
       block.append(el('figcaption', '❯_  read  ·  L' + (index + 1)), el('pre', text));
-    } else if (mixed && (slot === 6 || slot === 7)) {
+    } else if (mixed && rich && listItem) {
       block = el('ul', '', 'points');
       const item = el('li');
       appendInline(item, text);
       block.append(item);
     } else {
       block = el('p');
-      if (mixed && slot === 0) {
+      if (mixed && dialogue) {
         block.className = 'message';
         block.append(el('span', '≡  chapter/' + (chapterIndex + 1) + '  L' + (index + 1), 'reference'), ' ');
       }
@@ -115,7 +118,8 @@ function showReader(m) {
   theme.onchange=()=>{prefs.theme=theme.value;applyPrefs();};
   const layout = el('select');
   layout.setAttribute('aria-label','正文布局');
-  layout.add(new Option('对话混排','mixed'));
+  layout.add(new Option('丰富混排','mixed'));
+  layout.add(new Option('轻量混排','light'));
   layout.add(new Option('普通段落','plain'));
   layout.value = prefs.layout || 'mixed';
   const controls = el('div','','controls');
@@ -123,7 +127,7 @@ function showReader(m) {
   settings.append(summary,controls);
   header.append(button('书架',()=>{save();send('shelf');}),el('strong',m.bookTitle),button('目录',()=>{save();send('toc');}),settings);
   content.append(el('h1',m.title));
-  let blocks=renderBlocks(content,m.blocks,layout.value==='mixed',m.index);
+  let blocks=renderBlocks(content,m.blocks,layout.value!=='plain',m.index);
   const footer=el('footer'), step=delta=>{save();send('chapter',{index:m.index+delta});};
   const prev=button('上一章',()=>step(-1)), next=button('下一章',()=>step(1));
   prev.disabled=m.index===0; next.disabled=m.index===m.count-1;
@@ -146,7 +150,7 @@ function showReader(m) {
     prefs.layout=layout.value;
     applyPrefs();
     content.replaceChildren(el('h1',m.title));
-    blocks=renderBlocks(content,m.blocks,layout.value==='mixed',m.index);
+    blocks=renderBlocks(content,m.blocks,layout.value!=='plain',m.index);
     if(!atStart) blocks[index]?.scrollIntoView({block:'start'});
   };
   save=()=>{clearTimeout(timer);remember();};

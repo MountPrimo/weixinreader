@@ -12,7 +12,8 @@ export function activate(ctx:vs.ExtensionContext) {
   const asset=(name:string)=>vs.Uri.joinPath(ctx.extensionUri,'media',name);
   const file=(id:string)=>vs.Uri.joinPath(ctx.globalStorageUri,id+'.json');
   let rightPanel:vs.WebviewPanel|undefined;
-  function attach(web:vs.Webview) {
+  let resumeSide:(()=>Promise<void>)|undefined, resumeRight:(()=>Promise<void>)|undefined;
+  function attach(web:vs.Webview, side:boolean) {
     let book:Book|undefined, current='', chapter=0;
     let remote:Remote[]=[];
     const shelf=()=>{current=''; book=undefined; return web.postMessage({kind:'shelf',local:library(),remote:remote.map(b=>({id:b.bookId,title:b.title,author:b.author}))});};
@@ -26,6 +27,7 @@ export function activate(ctx:vs.ExtensionContext) {
       const loaded=JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(id))).toString()) as Book;
       book=loaded; current=id;
       const pos=state.get<Position>('pos.'+id,{chapter:0,block:0});
+      await state.update('entrance',side?'side':'right');
       await state.update('last',id);
       await showChapter(loaded.chapters[pos.chapter]?pos.chapter:0,pos.block);
     }
@@ -90,7 +92,7 @@ export function activate(ctx:vs.ExtensionContext) {
     async function handle(m:any) {
       switch(m.action) {
         case 'ready': {const id=state.get<string>('last'); if (id && library().some(b=>b.id===id)) await open(id); else await shelf(); break;}
-        case 'shelf': await state.update('last',undefined); await shelf(); break;
+        case 'shelf': await shelf(); break;
         case 'import': {const id=await importBook(); if (id) await open(id); break;}
         case 'open': await open(m.id); break;
         case 'sync': case 'connect': await sync(m.action==='connect'); break;
@@ -103,6 +105,8 @@ export function activate(ctx:vs.ExtensionContext) {
         case 'pos': if (book && m.id===current && m.index===chapter && Number.isInteger(m.block) && m.block>=0 && m.block<book.chapters[chapter].blocks.length) await state.update('pos.'+current,{chapter,block:m.block}); break;
       }
     }
+    const resume=async()=>{await handle({action:'ready'});};
+    if(side) resumeSide=resume; else resumeRight=resume;
     let queue=Promise.resolve();
       const nonce=randomBytes(18).toString('hex');
       web.options={enableScripts:true,localResourceRoots:[vs.Uri.joinPath(ctx.extensionUri,'media')]};
@@ -110,7 +114,7 @@ export function activate(ctx:vs.ExtensionContext) {
       web.html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${web.cspSource}; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${web.asWebviewUri(asset('reader.css'))}"></head><body><main id="app"></main><script nonce="${nonce}" src="${web.asWebviewUri(asset('reader.js'))}"></script></body></html>`;
   }
   ctx.subscriptions.push(vs.window.registerWebviewViewProvider('inkShelf.reader',{
-    resolveWebviewView(view){attach(view.webview);}
+    resolveWebviewView(view){attach(view.webview,true);view.onDidDispose(()=>{resumeSide=undefined;});}
   },{webviewOptions:{retainContextWhenHidden:true}}));
   ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.move',async()=>{
     await vs.commands.executeCommand('inkShelf.reader.focus');
@@ -121,7 +125,13 @@ export function activate(ctx:vs.ExtensionContext) {
     await vs.commands.executeCommand('workbench.action.newGroupRight');
     rightPanel=vs.window.createWebviewPanel('inkShelf.rightReader','阅读',vs.ViewColumn.Active,{retainContextWhenHidden:true});
     rightPanel.onDidDispose(()=>{rightPanel=undefined;});
-    attach(rightPanel.webview);
+    attach(rightPanel.webview,false);
+  }));
+  ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.resume',async()=>{
+    const side=state.get('entrance','right' as string)==='side';
+    const existing=side?resumeSide:rightPanel && resumeRight;
+    await vs.commands.executeCommand(side?'inkShelf.reader.focus':'inkShelf.right');
+    if(existing) await existing();
   }));
   ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.open',()=>vs.commands.executeCommand('inkShelf.reader.focus')));
 }

@@ -1,6 +1,6 @@
 {
   "name": "wexinreader",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "暗金色侧栏阅读器，支持 TXT、EPUB 与微信读书书架。",
   "main": "./dist/extension.js",
   "scripts": {
@@ -41,6 +41,10 @@
       ]
     },
     "commands": [
+      {
+        "command": "inkShelf.resume",
+        "title": "侧栏阅读：继续阅读"
+      },
       {
         "title": "侧栏阅读：打开书架",
         "command": "inkShelf.open"
