@@ -30,3 +30,4 @@ small,.muted,footer{color:var(--muted)}small{display:block;margin-top:4px}footer
 .output pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:.7em .85em;font: .94em/1.7 var(--vscode-editor-font-family,monospace)}
 .points{margin:.25em 0 .65em;padding-inline-start:1.7em}.points li::marker{color:var(--heading)}
 .book[hidden]{display:none}header{flex-wrap:wrap}section input{box-sizing:border-box;width:100%;padding:.5em;background:var(--bg);color:var(--ink);border:1px solid var(--line)}
+.remote-row{display:flex;align-items:center;gap:6px}.remote-row[hidden]{display:none}.remote-row .book{flex:1;min-width:0}

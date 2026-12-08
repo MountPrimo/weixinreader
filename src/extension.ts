@@ -4,7 +4,7 @@ import {basename,extname} from 'node:path';
 import {Book,parseTxt,parseEpub} from './books';
 
 type Entry={id:string,title:string,opened?:number};
-type Remote={bookId:string,title:string,author?:string,deepLink?:string,readerLink?:string};
+type Remote={bookId:string,title:string,author?:string,deepLink?:string,readerLink?:string,readUpdateTime?:number,progress?:number};
 type Position={chapter:number,block:number};
 export function activate(ctx:vs.ExtensionContext) {
   const state=ctx.globalState;
@@ -55,7 +55,7 @@ export function activate(ctx:vs.ExtensionContext) {
         vs.window.showInformationMessage('已保存');
       }
     }
-    const shelf=()=>{current=''; book=undefined; return web.postMessage({kind:'shelf',local:library(),remote:remote.map(b=>({id:b.bookId,title:b.title,author:b.author}))});};
+    const shelf=()=>{current=''; book=undefined; return web.postMessage({kind:'shelf',local:library(),remote:remote.map(b=>({id:b.bookId,title:b.title,author:b.author,updated:b.readUpdateTime,progress:b.progress}))});};
     function showChapter(index:number,block=0) {
       if (!book || !Number.isInteger(index) || !book.chapters[index]) return;
       chapter=index;
@@ -105,15 +105,17 @@ export function activate(ctx:vs.ExtensionContext) {
       if (!Array.isArray(data.books)) throw Error('书架响应缺少电子书列表');
       await ctx.secrets.store('weread',key);
       remote=data.books.filter((b:Remote)=>typeof b.bookId==='string' && typeof b.title==='string');
+      remote.sort((a,b)=>(b.readUpdateTime||0)-(a.readUpdateTime||0));
       await shelf();
     }
-    async function selectRemote(id:string) {
+    async function selectRemote(id:string,manage=false) {
       const entry=remote.find(b=>b.bookId===id);
       if (!entry) return;
       const linked=state.get<string>('link.'+id);
-      if (linked && library().some(b=>b.id===linked)) return open(linked);
+      const hasLocal=!!linked && library().some(b=>b.id===linked);
+      if (!manage && hasLocal) return open(linked!);
       const link=entry.readerLink || entry.deepLink;
-      const choices=['关联本地版本','查看微信阅读进度'];
+      const choices=[hasLocal?'更换本地版本':'关联本地版本','查看微信阅读进度','个人划线'];
       if (link) choices.push('打开微信读书');
       const action=await vs.window.showQuickPick(choices,{title:entry.title});
       if (action===choices[0]) {
@@ -121,6 +123,28 @@ export function activate(ctx:vs.ExtensionContext) {
         if (!selected) return;
         const local=selected.id || await importBook();
         if (local) { await state.update('link.'+id,local); await open(local); }
+      } else if(action==='个人划线'){
+        const key=await ctx.secrets.get('weread');
+        if(!key) throw Error('请重新连接微信读书');
+        const data=await api(key,'/book/bookmarklist',{bookId:id});
+        const notes:{label:string,description:string}[]=(data.updated??[]).filter((n:any)=>typeof n.markText==='string' && n.markText.trim()).map((n:any)=>({
+          label:n.markText,description:data.chapters?.find((c:any)=>c.chapterUid===n.chapterUid)?.title??''
+        }));
+        if(!notes.length){vs.window.showInformationMessage('本书暂无个人划线');return;}
+        const note=await vs.window.showQuickPick(notes,{title:'个人划线 · '+entry.title});
+        if(!note) return;
+        if(hasLocal){
+          const local:Book=JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(linked!))).toString());
+          const matches:Position[]=[];
+          local.chapters.forEach((c,chapter)=>c.blocks.forEach((s,block)=>{
+            if(!s.startsWith('data:image/') && s.includes(note.label)) matches.push({chapter,block});
+          }));
+          if(matches.length===1 && await vs.window.showInformationMessage(note.label,'跳到本地原文')==='跳到本地原文'){
+            await open(linked!);await jump(matches[0]);return;
+          }
+          if(matches.length===1) return;
+        }
+        await vs.window.showInformationMessage(note.label,{modal:true,detail:'当前没有唯一匹配的本地段落'});
       } else if (action==='打开微信读书' && link) {
         const url=vs.Uri.parse(link);
         if (url.scheme==='weread' || (url.scheme==='https' && /^(?:[a-z0-9-]+\.)*weread\.qq\.com$/i.test(url.authority))) await vs.env.openExternal(url);
@@ -129,6 +153,7 @@ export function activate(ctx:vs.ExtensionContext) {
         const key=await ctx.secrets.get('weread');
         if (!key) throw Error('请先连接微信书架');
         const progress=(await api(key,'/book/getprogress',{bookId:id})).book?.progress;
+        if(typeof progress==='number'){entry.progress=progress;await shelf();}
         vs.window.showInformationMessage(typeof progress==='number'?entry.title+' · 微信阅读进度 '+progress+'%':'暂无微信阅读进度');
       }
     }
@@ -161,7 +186,7 @@ export function activate(ctx:vs.ExtensionContext) {
         }
         case 'open': await open(m.id); break;
         case 'sync': case 'connect': await sync(m.action==='connect'); break;
-        case 'remote': await selectRemote(m.id); break;
+        case 'remote': case 'manageRemote': await selectRemote(m.id,m.action==='manageRemote'); break;
         case 'chapter': if (book && Number.isInteger(m.index) && book.chapters[m.index]) {await state.update('pos.'+current,{chapter:m.index,block:0}); await showChapter(m.index);} break;
         case 'tools': await readingTools(m); break;
         case 'toc': if (book) {

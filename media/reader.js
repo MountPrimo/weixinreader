@@ -30,7 +30,7 @@ function showShelf(m) {
   const filter=el('input');
   filter.placeholder='按书名筛选';
   filter.setAttribute('aria-label',filter.placeholder);
-  filter.oninput=()=>{for(const row of list.querySelectorAll('.book')) row.hidden=!row.dataset.title.includes(filter.value.trim().toLowerCase());};
+  filter.oninput=()=>{for(const row of list.querySelectorAll('[data-title]')) row.hidden=!row.dataset.title.includes(filter.value.trim().toLowerCase());};
   list.append(filter);
   const recent=m.local.filter(b=>b.opened).sort((a,b)=>b.opened-a.opened).slice(0,5);
   for (const [heading, books, action] of [...(recent.length?[['最近阅读',recent,'open']]:[]),['本地书架',m.local,'open'],['微信书架',m.remote,'remote']]) {
@@ -40,7 +40,13 @@ function showShelf(m) {
       const row=button(b.title,()=>send(action,{id:b.id}));
       row.className='book'; row.dataset.title=b.title.toLowerCase();
       if (b.author) row.append(el('small',b.author));
-      list.append(row);
+      if(action==='remote'){
+        const details=[b.updated?'最近阅读 '+new Date(b.updated*1000).toLocaleDateString():'',typeof b.progress==='number'?'云端 '+b.progress+'%':''].filter(Boolean);
+        if(details.length) row.append(el('small',details.join(' · ')));
+        const group=el('div','','remote-row');
+        group.dataset.title=row.dataset.title;
+        group.append(row,button('管理',()=>send('manageRemote',{id:b.id})));list.append(group);
+      } else list.append(row);
     }
     if (!books.length) list.append(el('p',action==='open'?'导入 TXT 或 EPUB 开始阅读。':'连接或刷新后显示微信电子书。','muted'));
   }
