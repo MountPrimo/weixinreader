@@ -1,0 +1,128 @@
+import * as vs from 'vscode';
+import {randomBytes,createHash} from 'node:crypto';
+import {basename,extname} from 'node:path';
+import {Book,parseTxt,parseEpub} from './books';
+
+type Entry={id:string,title:string};
+type Remote={bookId:string,title:string,author?:string,deepLink?:string,readerLink?:string};
+type Position={chapter:number,block:number};
+export function activate(ctx:vs.ExtensionContext) {
+  const state=ctx.globalState;
+  const library=()=>state.get<Entry[]>('library',[]);
+  const asset=(name:string)=>vs.Uri.joinPath(ctx.extensionUri,'media',name);
+  const file=(id:string)=>vs.Uri.joinPath(ctx.globalStorageUri,id+'.json');
+  let rightPanel:vs.WebviewPanel|undefined;
+  function attach(web:vs.Webview) {
+    let book:Book|undefined, current='', chapter=0;
+    let remote:Remote[]=[];
+    const shelf=()=>{current=''; book=undefined; return web.postMessage({kind:'shelf',local:library(),remote:remote.map(b=>({id:b.bookId,title:b.title,author:b.author}))});};
+    function showChapter(index:number,block=0) {
+      if (!book || !Number.isInteger(index) || !book.chapters[index]) return;
+      chapter=index;
+      return web.postMessage({kind:'read',id:current,index,count:book.chapters.length,...book.chapters[index],bookTitle:book.title,block});
+    }
+    async function open(id:string) {
+      if (!library().some(b=>b.id===id)) return;
+      const loaded=JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(id))).toString()) as Book;
+      book=loaded; current=id;
+      const pos=state.get<Position>('pos.'+id,{chapter:0,block:0});
+      await state.update('last',id);
+      await showChapter(loaded.chapters[pos.chapter]?pos.chapter:0,pos.block);
+    }
+    async function importBook() {
+      const files=await vs.window.showOpenDialog({filters:{'电子书':['txt','epub']},canSelectMany:false});
+      if (!files?.length) return;
+      const uri=files[0];
+      if ((await vs.workspace.fs.stat(uri)).size>32*1024*1024) throw Error('初版支持 32 MB 以内的书籍');
+      const data=Buffer.from(await vs.workspace.fs.readFile(uri));
+      const id=createHash('sha256').update(data).digest('hex');
+      if (!library().some(b=>b.id===id)) {
+        const ext=extname(uri.path).toLowerCase(), title=basename(uri.path,extname(uri.path));
+        const parsed=ext==='.epub'?await parseEpub(data,title):parseTxt(data,title);
+        await vs.workspace.fs.createDirectory(ctx.globalStorageUri);
+        await vs.workspace.fs.writeFile(file(id),Buffer.from(JSON.stringify(parsed)));
+        await state.update('library',[...library(),{id,title:parsed.title}]);
+      }
+      return id;
+    }
+    async function api(key:string,api_name:string,params={}) {
+      const res=await fetch('https://i.weread.qq.com/api/agent/gateway',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({api_name,skill_version:'1.0.6',...params}),signal:AbortSignal.timeout(15000),redirect:'error'});
+      if (!res.ok) throw Error('微信读书请求失败（HTTP '+res.status+'），请检查网络或重新连接');
+      const json=await res.json() as any;
+      if (Number(json.errcode || 0)!==0) throw Error('微信读书返回错误 '+Number(json.errcode)+'，请重新连接或稍后重试');
+      return json.data ?? json;
+    }
+    async function sync(reconnect:boolean) {
+      let key=reconnect?undefined:await ctx.secrets.get('weread');
+      if (!key) key=(await vs.window.showInputBox({password:true,ignoreFocusOut:true,prompt:'输入微信读书官方 API Key',placeHolder:'wrk-…'}))?.trim();
+      if (!key) return;
+      const data=await api(key,'/shelf/sync');
+      if (!Array.isArray(data.books)) throw Error('书架响应缺少电子书列表');
+      await ctx.secrets.store('weread',key);
+      remote=data.books.filter((b:Remote)=>typeof b.bookId==='string' && typeof b.title==='string');
+      await shelf();
+    }
+    async function selectRemote(id:string) {
+      const entry=remote.find(b=>b.bookId===id);
+      if (!entry) return;
+      const linked=state.get<string>('link.'+id);
+      if (linked && library().some(b=>b.id===linked)) return open(linked);
+      const link=entry.readerLink || entry.deepLink;
+      const choices=['关联本地版本','查看微信阅读进度'];
+      if (link) choices.push('打开微信读书');
+      const action=await vs.window.showQuickPick(choices,{title:entry.title});
+      if (action===choices[0]) {
+        const selected=await vs.window.showQuickPick([...library().map(b=>({label:b.title,id:b.id})),{label:'从文件导入…',id:''}],{title:'选择对应的本地版本'});
+        if (!selected) return;
+        const local=selected.id || await importBook();
+        if (local) { await state.update('link.'+id,local); await open(local); }
+      } else if (action==='打开微信读书' && link) {
+        const url=vs.Uri.parse(link);
+        if (url.scheme==='weread' || (url.scheme==='https' && /^(?:[a-z0-9-]+\.)*weread\.qq\.com$/i.test(url.authority))) await vs.env.openExternal(url);
+        else throw Error('未识别的微信读书链接');
+      } else if (action==='查看微信阅读进度') {
+        const key=await ctx.secrets.get('weread');
+        if (!key) throw Error('请先连接微信书架');
+        const progress=(await api(key,'/book/getprogress',{bookId:id})).book?.progress;
+        vs.window.showInformationMessage(typeof progress==='number'?entry.title+' · 微信阅读进度 '+progress+'%':'暂无微信阅读进度');
+      }
+    }
+    async function handle(m:any) {
+      switch(m.action) {
+        case 'ready': {const id=state.get<string>('last'); if (id && library().some(b=>b.id===id)) await open(id); else await shelf(); break;}
+        case 'shelf': await state.update('last',undefined); await shelf(); break;
+        case 'import': {const id=await importBook(); if (id) await open(id); break;}
+        case 'open': await open(m.id); break;
+        case 'sync': case 'connect': await sync(m.action==='connect'); break;
+        case 'remote': await selectRemote(m.id); break;
+        case 'chapter': if (book && Number.isInteger(m.index) && book.chapters[m.index]) {await state.update('pos.'+current,{chapter:m.index,block:0}); await showChapter(m.index);} break;
+        case 'toc': if (book) {
+          const picked=await vs.window.showQuickPick(book.chapters.map((c,index)=>({label:c.title,index})),{title:'目录'});
+          if (picked) await handle({action:'chapter',index:picked.index});
+        } break;
+        case 'pos': if (book && m.id===current && m.index===chapter && Number.isInteger(m.block) && m.block>=0 && m.block<book.chapters[chapter].blocks.length) await state.update('pos.'+current,{chapter,block:m.block}); break;
+      }
+    }
+    let queue=Promise.resolve();
+      const nonce=randomBytes(18).toString('hex');
+      web.options={enableScripts:true,localResourceRoots:[vs.Uri.joinPath(ctx.extensionUri,'media')]};
+      web.onDidReceiveMessage(m=>{queue=queue.then(()=>handle(m)).catch(e=>{vs.window.showErrorMessage('侧栏阅读 · '+e.message);});});
+      web.html=`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src ${web.cspSource}; script-src 'nonce-${nonce}'"><link rel="stylesheet" href="${web.asWebviewUri(asset('reader.css'))}"></head><body><main id="app"></main><script nonce="${nonce}" src="${web.asWebviewUri(asset('reader.js'))}"></script></body></html>`;
+  }
+  ctx.subscriptions.push(vs.window.registerWebviewViewProvider('inkShelf.reader',{
+    resolveWebviewView(view){attach(view.webview);}
+  },{webviewOptions:{retainContextWhenHidden:true}}));
+  ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.move',async()=>{
+    await vs.commands.executeCommand('inkShelf.reader.focus');
+    await vs.commands.executeCommand('workbench.action.moveFocusedView','inkShelf.reader');
+  }));
+  ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.right',async()=>{
+    if (rightPanel) {rightPanel.reveal();return;}
+    await vs.commands.executeCommand('workbench.action.newGroupRight');
+    rightPanel=vs.window.createWebviewPanel('inkShelf.rightReader','阅读',vs.ViewColumn.Active,{retainContextWhenHidden:true});
+    rightPanel.onDidDispose(()=>{rightPanel=undefined;});
+    attach(rightPanel.webview);
+  }));
+  ctx.subscriptions.push(vs.commands.registerCommand('inkShelf.open',()=>vs.commands.executeCommand('inkShelf.reader.focus')));
+}
+
