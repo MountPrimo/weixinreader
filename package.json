@@ -1,9 +1,10 @@
 {
   "name": "wexinreader",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "暗金色侧栏阅读器，支持 TXT、EPUB 与微信读书书架。",
   "main": "./dist/extension.js",
   "scripts": {
+    "test": "esbuild tests/chapters.test.ts --bundle --platform=node --packages=external --outfile=dist/chapters.test.cjs && node --test dist/chapters.test.cjs",
     "package": "npm run build && vsce package --no-dependencies --allow-missing-repository --skip-license",
     "build": "esbuild src/extension.ts --bundle --platform=node --target=node18 --external:vscode --outfile=dist/extension.js"
   },

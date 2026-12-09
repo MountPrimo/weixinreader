@@ -1,5 +1,4 @@
 **/*
-!dist/
 !dist/extension.js
 !media/
 !media/**

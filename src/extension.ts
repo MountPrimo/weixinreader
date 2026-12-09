@@ -2,10 +2,10 @@ import * as vs from 'vscode';
 import {randomBytes,createHash} from 'node:crypto';
 import {basename,extname} from 'node:path';
 import {Book,parseTxt,parseEpub} from './books';
+import {indexBook,Position} from './chapters';
 
 type Entry={id:string,title:string,opened?:number};
 type Remote={bookId:string,title:string,author?:string,deepLink?:string,readerLink?:string,readUpdateTime?:number,progress?:number};
-type Position={chapter:number,block:number};
 export function activate(ctx:vs.ExtensionContext) {
   const state=ctx.globalState;
   const library=()=>state.get<Entry[]>('library',[]);
@@ -15,10 +15,11 @@ export function activate(ctx:vs.ExtensionContext) {
   let resumeSide:(()=>Promise<void>)|undefined, resumeRight:(()=>Promise<void>)|undefined;
   function attach(web:vs.Webview, side:boolean) {
     let book:Book|undefined, current='', chapter=0;
+    let edition:ReturnType<typeof indexBook>;
     let remote:Remote[]=[];
     let returnPoint:Position|undefined;
     async function jump(pos:Position) {
-      await state.update('pos.'+current,pos);
+      await state.update('pos.'+current,edition.toStorage(pos));
       await showChapter(pos.chapter,pos.block);
     }
     async function readingTools(m:{block:number,selectedBlock:number,text:string}) {
@@ -47,11 +48,11 @@ export function activate(ctx:vs.ExtensionContext) {
       } else if(action==='书签与摘录'){
         if(!marks.length){vs.window.showInformationMessage('还没有书签或摘录');return;}
         const hit=await vs.window.showQuickPick(marks,{title:'书签与摘录'});
-        if(hit) await jump(hit);
+        if(hit) await jump(edition.toReader(hit));
       } else if(action==='添加书签' || action==='保存选中摘录'){
         const block=action==='添加书签'?m.block:m.selectedBlock;
         const label=action==='添加书签'?book.chapters[chapter].title+' · 第 '+(block+1)+' 段':m.text;
-        await state.update(key,[...marks,{label,chapter,block}]);
+        await state.update(key,[...marks,{label,...edition.toStorage({chapter,block})}]);
         vs.window.showInformationMessage('已保存');
       }
     }
@@ -65,12 +66,13 @@ export function activate(ctx:vs.ExtensionContext) {
       if (!library().some(b=>b.id===id)) return;
       const loaded=JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(id))).toString()) as Book;
       if(current!==id) returnPoint=undefined;
-      book=loaded; current=id;
-      const pos=state.get<Position>('pos.'+id,{chapter:0,block:0});
+      edition=indexBook(loaded);
+      book=edition.book; current=id;
+      const pos=edition.toReader(state.get<Position>('pos.'+id,{chapter:0,block:0}));
       await state.update('entrance',side?'side':'right');
       await state.update('library',library().map(b=>b.id===id?{...b,opened:Date.now()}:b));
       await state.update('last',id);
-      await showChapter(loaded.chapters[pos.chapter]?pos.chapter:0,pos.block);
+      await showChapter(pos.chapter,pos.block);
     }
     async function importBook() {
       const files=await vs.window.showOpenDialog({filters:{'电子书':['txt','epub']},canSelectMany:false});
@@ -81,12 +83,22 @@ export function activate(ctx:vs.ExtensionContext) {
       if ((await vs.workspace.fs.stat(uri)).size>32*1024*1024) throw Error('初版支持 32 MB 以内的书籍');
       const data=Buffer.from(await vs.workspace.fs.readFile(uri));
       const id=createHash('sha256').update(data).digest('hex');
-      if (!library().some(b=>b.id===id)) {
-        const ext=extname(uri.path).toLowerCase(), title=basename(uri.path,extname(uri.path));
+      const exists=library().some(b=>b.id===id);
+      const ext=extname(uri.path).toLowerCase(), title=basename(uri.path,extname(uri.path));
+      const needsNavigation=exists && ext==='.epub' &&
+        !JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(id))).toString()).format;
+      if (!exists || needsNavigation) {
         const parsed=ext==='.epub'?await parseEpub(data,title):parseTxt(data,title);
         await vs.workspace.fs.createDirectory(ctx.globalStorageUri);
-        await vs.workspace.fs.writeFile(file(id),Buffer.from(JSON.stringify(parsed)));
-        await state.update('library',[...library(),{id,title:parsed.title}]);
+        const staged=vs.Uri.joinPath(ctx.globalStorageUri,id+'.'+randomBytes(8).toString('hex')+'.tmp');
+        try {
+          await vs.workspace.fs.writeFile(staged,Buffer.from(JSON.stringify(parsed)));
+          await vs.workspace.fs.rename(staged,file(id),{overwrite:true});
+        } catch(error) {
+          await vs.workspace.fs.delete(staged).then(()=>{},()=>{});
+          throw error;
+        }
+        if(!library().some(b=>b.id===id)) await state.update('library',[...library(),{id,title:parsed.title}]);
       }
       return id;
     }
@@ -136,7 +148,7 @@ export function activate(ctx:vs.ExtensionContext) {
         if(hasLocal){
           const local:Book=JSON.parse(Buffer.from(await vs.workspace.fs.readFile(file(linked!))).toString());
           const matches:Position[]=[];
-          local.chapters.forEach((c,chapter)=>c.blocks.forEach((s,block)=>{
+          indexBook(local).book.chapters.forEach((c,chapter)=>c.blocks.forEach((s,block)=>{
             if(!s.startsWith('data:image/') && s.includes(note.label)) matches.push({chapter,block});
           }));
           if(matches.length===1 && await vs.window.showInformationMessage(note.label,'跳到本地原文')==='跳到本地原文'){
@@ -190,13 +202,13 @@ export function activate(ctx:vs.ExtensionContext) {
         case 'open': await open(m.id); break;
         case 'sync': case 'connect': await sync(m.action==='connect'); break;
         case 'remote': case 'manageRemote': await selectRemote(m.id,m.action==='manageRemote'); break;
-        case 'chapter': if (book && Number.isInteger(m.index) && book.chapters[m.index]) {await state.update('pos.'+current,{chapter:m.index,block:0}); await showChapter(m.index);} break;
+        case 'chapter': if (book && Number.isInteger(m.index) && book.chapters[m.index]) await jump({chapter:m.index,block:0}); break;
         case 'tools': await readingTools(m); break;
         case 'toc': if (book) {
           const picked=await vs.window.showQuickPick(book.chapters.map((c,index)=>({label:c.title,index})),{title:'目录'});
           if (picked) await handle({action:'chapter',index:picked.index});
         } break;
-        case 'pos': if (book && m.id===current && m.index===chapter && Number.isInteger(m.block) && m.block>=0 && m.block<book.chapters[chapter].blocks.length) await state.update('pos.'+current,{chapter,block:m.block}); break;
+        case 'pos': if (book && m.id===current && m.index===chapter && Number.isInteger(m.block) && m.block>=0 && m.block<book.chapters[chapter].blocks.length) await state.update('pos.'+current,edition.toStorage({chapter,block:m.block})); break;
       }
     }
     const resume=async()=>{await handle({action:'ready'});};
